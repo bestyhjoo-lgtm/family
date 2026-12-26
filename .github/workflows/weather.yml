@@ -1,0 +1,42 @@
+name: weather
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Get weather
+        run: |
+          mkdir site
+          cp index.html site/
+          curl --fail --silent --show-error --retry 5 --retry-delay 60 --retry-all-errors \
+            "https://api.open-meteo.com/v1/forecast?latitude=35.19,35.02&longitude=126.85,126.79&hourly=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min&timezone=Asia%2FSeoul&past_days=1&forecast_days=2" \
+            -o api.json
+          jq -c '{at: (now * 1000 | floor), data: .}' api.json > site/weather.json
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+      - id: deployment
+        uses: actions/deploy-pages@v5
