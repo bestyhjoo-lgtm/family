@@ -316,7 +316,7 @@ function drawWeather(){
     $("row" + n2).innerHTML =
       '<div class="a" style="left:12px;top:10px;font-size:17px;font-weight:bold">' + PLACES[n2].name + "</div>" +
       '<div class="a" style="left:12px;top:38px;font-size:15px">지금 <b style="font-size:20px">' + t + "°</b>" +
-      (now - wx.at > 3600000 ? ' <span class="red" style="font-size:12px">갱신 안 됨</span>' : "") + "</div>" +
+      (now - wx.at > STALE ? ' <span class="red" style="font-size:12px">갱신 안 됨</span>' : "") + "</div>" +
       dayCell(160, '<span class="box">어제</span>', h.weather_code[i-24], d.temperature_2m_max[k-1], d.temperature_2m_min[k-1]) +
       dayCell(410, '<span class="tag">오늘</span>', h.weather_code[i], d.temperature_2m_max[k], d.temperature_2m_min[k]) +
       '<div class="a" style="left:660px;top:0;width:338px;height:72px;border-left:1px solid #cfccc0;text-align:center">' +
@@ -340,7 +340,8 @@ function drawWeather(){
   $("hours").innerHTML = out + "</tr></table>";
 }
 // 날씨가 안 뜰 때 원인을 화면에 표시합니다.
-var VERSION = "v2";
+var VERSION = "v3";
+var STALE = 3 * 3600000;
 function note(msg){
   $("row1").innerHTML = '<div style="padding:8px 12px;font-size:14px;white-space:normal;word-break:break-all;color:#8c241c">[' + VERSION + "] " + esc(msg) + "</div>";
   if (!$("row0").getElementsByTagName("div").length) $("row0").innerHTML = '<div style="padding:24px 12px">날씨를 가져오지 못했어요. 1분 뒤 다시 시도합니다.</div>';
@@ -352,24 +353,39 @@ function fail(msg){
   note(msg);
   retry = setTimeout(load, 60000);
 }
-function load(){
+// 1) 같은 저장소의 weather.json(GitHub Actions가 갱신) 2) 안 되면 날씨 서버에 직접 요청
+function request(url, done){
   var x = new XMLHttpRequest();
   x.onload = function(){
-    var data, why = "";
+    var data;
     try { data = JSON.parse(x.responseText); } catch (e) {}
-    if (x.status !== 200) return fail("서버 오류 " + x.status + " " + (data && data.reason || ""));
-    if (!data || data.length !== PLACES.length) return fail("자료 형식 오류: " + String(x.responseText).slice(0, 120));
-    wx = {data: data, at: new Date().getTime()}; write("wx2", wx); clearTimeout(retry);
-    $("row1").innerHTML = "";
-    try { drawWeather(); } catch (e) { note("화면 표시 오류: " + e.message); }
+    if (x.status !== 200) return done("서버 오류 " + x.status + " " + (data && data.reason || ""));
+    done("", data);
   };
-  x.onerror = function(){ fail("연결 실패 (네트워크 또는 보안 인증서)"); };
-  x.ontimeout = function(){ fail("응답 시간 초과"); };
+  x.onerror = function(){ done("연결 실패 (네트워크 또는 보안 인증서)"); };
+  x.ontimeout = function(){ done("응답 시간 초과"); };
   try {
-    x.open("GET", URL, true);
+    x.open("GET", url, true);
     x.timeout = 20000;
     x.send();
-  } catch (e) { fail("요청 오류: " + e.message); }
+  } catch (e) { done("요청 오류: " + e.message); }
+}
+function show(data, at){
+  wx = {data: data, at: at}; write("wx2", wx); clearTimeout(retry);
+  $("row1").innerHTML = "";
+  try { drawWeather(); } catch (e) { note("화면 표시 오류: " + e.message); }
+}
+function good(d){ return d && d.length === PLACES.length; }
+function load(){
+  request("weather.json?t=" + new Date().getTime(), function(err, file){
+    if (!err && file && good(file.data) && new Date().getTime() - file.at < STALE) return show(file.data, file.at);
+    var why = err || "자료가 오래됐거나 형식이 다름";
+    request(URL, function(err2, data){
+      if (!err2 && good(data)) return show(data, new Date().getTime());
+      if (file && good(file.data) && (!wx || file.at > wx.at)) { wx = {data: file.data, at: file.at}; write("wx2", wx); }
+      fail("저장 파일: " + why + " / 직접 연결: " + (err2 || "자료 형식 오류"));
+    });
+  });
 }
 
 /* ---------- 공통 ---------- */
