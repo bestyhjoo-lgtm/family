@@ -95,6 +95,10 @@ h2{color:#b83262}
 </div>
 <script>
 // 지역을 바꾸려면 아래 값을 수정하세요. (첫 번째 지역이 상단 시간별 예보에 쓰입니다)
+window.onerror = function(m, u, line){
+  var el = document.getElementById("row1");
+  if (el) el.innerHTML = '<div style="padding:8px 12px;font-size:14px;color:#8c241c">스크립트 오류: ' + m + " (" + line + "행)</div>";
+};
 var PLACES = [{name:"광주 신창동", lat:35.19, lon:126.85}, {name:"나주혁신도시", lat:35.02, lon:126.79}];
 
 var URL = "https://api.open-meteo.com/v1/forecast?latitude=" + PLACES[0].lat + "," + PLACES[1].lat +
@@ -335,20 +339,37 @@ function drawWeather(){
   }
   $("hours").innerHTML = out + "</tr></table>";
 }
+// 날씨가 안 뜰 때 원인을 화면에 표시합니다.
+var VERSION = "v2";
+function note(msg){
+  $("row1").innerHTML = '<div style="padding:8px 12px;font-size:14px;white-space:normal;word-break:break-all;color:#8c241c">[' + VERSION + "] " + esc(msg) + "</div>";
+  if (!$("row0").getElementsByTagName("div").length) $("row0").innerHTML = '<div style="padding:24px 12px">날씨를 가져오지 못했어요. 1분 뒤 다시 시도합니다.</div>';
+}
+var retry = null;
+function fail(msg){
+  clearTimeout(retry);
+  try { drawWeather(); } catch (e) {}
+  note(msg);
+  retry = setTimeout(load, 60000);
+}
 function load(){
   var x = new XMLHttpRequest();
-  x.open("GET", URL + "&_=" + new Date().getTime(), true);
-  x.timeout = 20000;
   x.onload = function(){
-    if (x.status !== 200) return fail();
-    try { wx = {data: JSON.parse(x.responseText), at: new Date().getTime()}; write("wx2", wx); drawWeather(); } catch (e) { fail(); }
+    var data, why = "";
+    try { data = JSON.parse(x.responseText); } catch (e) {}
+    if (x.status !== 200) return fail("서버 오류 " + x.status + " " + (data && data.reason || ""));
+    if (!data || data.length !== PLACES.length) return fail("자료 형식 오류: " + String(x.responseText).slice(0, 120));
+    wx = {data: data, at: new Date().getTime()}; write("wx2", wx); clearTimeout(retry);
+    $("row1").innerHTML = "";
+    try { drawWeather(); } catch (e) { note("화면 표시 오류: " + e.message); }
   };
-  x.onerror = x.ontimeout = fail;
-  x.send();
-}
-function fail(){
-  if (wx) drawWeather(); else $("row0").innerHTML = "날씨 연결 실패";
-  setTimeout(load, 60000);
+  x.onerror = function(){ fail("연결 실패 (네트워크 또는 보안 인증서)"); };
+  x.ontimeout = function(){ fail("응답 시간 초과"); };
+  try {
+    x.open("GET", URL, true);
+    x.timeout = 20000;
+    x.send();
+  } catch (e) { fail("요청 오류: " + e.message); }
 }
 
 /* ---------- 공통 ---------- */
